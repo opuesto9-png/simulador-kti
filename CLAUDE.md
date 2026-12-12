@@ -34,6 +34,7 @@ Lo usa Maxi (operador de planta) en su compu para practicar escenarios. Respond�
 - Helpers SVG: `line`, `rd` (lectura), `ctl` (caja controlador A/M/C con SP/PV), `valve`, `pump`, `aero2x2`, `hDrum`, `vDrum`, `column`, `reboiler`, `tColor`.
 - Panel lateral: `valsHtml` / `controlsHtml`; acciones `data-tw-act` → `cryoAct` / `recepAct` / `deshAct` / `servAct`.
 - Navegación: `window.twinGoto(areaId)`.
+- **Vista detallada** (`<script>` propio antes del gemelo, `window.KTIIso`): motor isométrico real en metros (`box`, `lathe`, `pipe`, `gateValve`, `controlValve`, `platformArc`, `railingArc`, `grp`). `KTIIso.depro(f)` arma la geometría del Depropanizador; se rearma solo cuando cambia qué está en marcha (bombas, ventiladores, flujos) y las etiquetas se refrescan cada segundo (`renderDet` en el gemelo). Áreas habilitadas en `DET_AREAS`; el selector "Vista detallada / Vista clásica" se guarda en `localStorage` (`kti-twin-vista`). Para sumar un área: escribir su escena con las mismas piezas y agregarla a `DET_AREAS`.
 
 ## Comportamientos ya acordados con Maxi (no romper)
 - Arranca desde planta fría y los tiempos de estabilización son realistas (velocidades 1/4/10/30×).
@@ -59,10 +60,10 @@ python3 -m http.server 8766          # en la carpeta del repo
 # abrir http://localhost:8766/index.html
 npm test                             # requiere: npm i && npx playwright install chromium
 ```
-- `tests/regresion.js` + `tests/checks.js`: verifican los **comportamientos acordados** de arriba (FIC0301 sube/baja PIC0306 y PIC0302, la JT abre con ESD o turbo <3000 rpm, FIC0301 abre con ESD, acumuladores llenos no disparan, hot oil ~13 °F/min, reboilers AUTO→MAN sin salto, LIC en AUTO y TIC0201 en CAS en frío). Corren la física paso a paso (1 paso = 1 s) con azar de semilla fija.
-- `tests/smoke.js`: arranca la planta en régimen, recorre las 20 pantallas del gemelo y falla si hay errores de JavaScript.
-- Si cambiás un comportamiento acordado con Maxi, actualizá también su prueba en `tests/checks.js`. Si agregás uno nuevo, sumale una prueba.
-- Sin Node: con el servidor andando, en la consola del navegador cargá `tests/checks.js` (instrucciones al principio del archivo) y corré `await ktiChecks()`.
+- `regresion.js` + `checks.js`: verifican los **comportamientos acordados** de arriba (FIC0301 sube/baja PIC0306 y PIC0302, la JT abre con ESD o turbo <3000 rpm, FIC0301 abre con ESD, acumuladores llenos no disparan, hot oil ~13 °F/min, reboilers AUTO→MAN sin salto, LIC en AUTO y TIC0201 en CAS en frío). Corren la física paso a paso (1 paso = 1 s) con azar de semilla fija.
+- `smoke.js`: arranca la planta en régimen, recorre las 20 pantallas del gemelo y falla si hay errores de JavaScript.
+- Si cambiás un comportamiento acordado con Maxi, actualizá también su prueba en `checks.js`. Si agregás uno nuevo, sumale una prueba.
+- Sin Node: con el servidor andando, en la consola del navegador cargá `checks.js` (instrucciones al principio del archivo) y corré `await ktiChecks()`.
 
 ## Publicar
 `git add -A && git commit -m "..." && git push`. El workflow `.github/workflows/publicar.yml` corre las pruebas y, **solo si pasan**, publica en GitHub Pages con `VERSION` nueva (1–3 min). Si fallan, queda en línea la versión anterior: mirá el error en la pestaña Actions del repo.

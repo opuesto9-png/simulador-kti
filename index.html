@@ -1564,6 +1564,17 @@
 .tw-flow{animation:twFlow 1.1s linear infinite}
 .tw-noflow{opacity:0}
 @keyframes twFlow{to{stroke-dashoffset:-28}}
+/* vista detallada (motor isométrico) */
+.twd-fl{stroke-dasharray:7 9;animation:twdFlujo 1.1s linear infinite}
+@keyframes twdFlujo{to{stroke-dashoffset:-32}}
+.twd-spin{animation:twdGira 1.4s linear infinite;transform-origin:0 0}
+@keyframes twdGira{to{transform:rotate(360deg)}}
+.twd-eq,.twd-tag{cursor:pointer}
+.twd-tag:hover rect{stroke:#7FD4FF}
+.tw-vista{display:inline-flex;border:1px solid #2B3B55;border-radius:8px;overflow:hidden;margin-left:8px}
+.tw-vista button{min-height:32px;padding:0 12px;border:0;background:#0f1828;color:#8fa3bf;font:600 12px Inter,system-ui,sans-serif;cursor:pointer}
+.tw-vista button.on{background:#16304f;color:#fff}
+@media (prefers-reduced-motion:reduce){.twd-fl,.twd-spin{animation:none}}
 .tw-bubbles circle{animation:twRise 1.4s ease-in infinite}
 .tw-bubbles circle:nth-child(2n){animation-delay:.6s}
 @keyframes twRise{0%{transform:translateY(4px);opacity:0}40%{opacity:.8}100%{transform:translateY(-14px);opacity:0}}
@@ -7170,6 +7181,337 @@ setInterval(tickChrom, 1500);
 </script>
 <script>
 /* =========================================================================
+   MOTOR ISOMÉTRICO DETALLADO (vista "detallada" del gemelo)
+   Proyección isométrica real (x, y en metros sobre el piso; z hacia arriba),
+   sombreado por normal con una luz fija y orden de pintado por capas.
+   Piezas reutilizables: box, lathe (sólidos de revolución), pipe, válvulas,
+   plataformas, barandas, escaleras, bombas, aeroenfriador.
+   KTIIso.depro(f) arma la geometría del área Depropanizador según el estado
+   de equipos (f = qué está en marcha / qué líneas tienen flujo).
+   ========================================================================= */
+window.KTIIso = (function(){
+  const S = 13, C30 = Math.cos(Math.PI/6);
+  let L = [-0.35, 0.62, 0.70]; { const n = Math.hypot(...L); L = L.map(v=>v/n); }
+  let out = [], BB, GB = null;
+  const P = (x,y,z) => {
+    const p = [(x-y)*C30*S, (x+y)*0.5*S - z*S];
+    if(p[0]<BB[0]) BB[0]=p[0]; if(p[1]<BB[1]) BB[1]=p[1]; if(p[0]>BB[2]) BB[2]=p[0]; if(p[1]>BB[3]) BB[3]=p[1];
+    if(GB){ if(p[0]<GB[0]) GB[0]=p[0]; if(p[1]<GB[1]) GB[1]=p[1]; if(p[0]>GB[2]) GB[2]=p[0]; if(p[1]>GB[3]) GB[3]=p[1]; }
+    return p;
+  };
+  const hexrgb = h => [1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+  const rgbhex = c => '#'+c.map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');
+  function shade(base, n, amb, k){
+    amb = amb==null ? .42 : amb; k = k==null ? .70 : k;
+    const nl = Math.hypot(n[0],n[1],n[2]) || 1;
+    const d = Math.max(0, (n[0]*L[0]+n[1]*L[1]+n[2]*L[2])/nl);
+    const f = amb + k*d, spec = Math.max(0, d-.82)*260;
+    return rgbhex(hexrgb(base).map(v=>v*f+spec));
+  }
+  const lighten = (h, a, b) => rgbhex(hexrgb(h).map(v=>Math.min(255, v*a+b)));
+  const vis = n => n[0]+n[1]+n[2] > 1e-6;
+  const pts = ps => ps.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ');
+  function poly(ps3, fill, stroke, sw, extra){
+    out.push(`<polygon points="${pts(ps3.map(p=>P(...p)))}" fill="${fill}" stroke="${stroke||fill}" stroke-width="${(sw==null?.6:sw).toFixed(1)}" stroke-linejoin="round"${extra||''}/>`);
+  }
+  function line3(a, b, col, w, extra){
+    const p = P(...a), q = P(...b);
+    out.push(`<line x1="${p[0].toFixed(1)}" y1="${p[1].toFixed(1)}" x2="${q[0].toFixed(1)}" y2="${q[1].toFixed(1)}" stroke="${col}" stroke-width="${(w||1).toFixed(1)}"${extra||''}/>`);
+  }
+  function pl3(ps3, col, w, extra){
+    out.push(`<polyline points="${pts(ps3.map(p=>P(...p)))}" fill="none" stroke="${col}" stroke-width="${(w||1).toFixed(1)}" stroke-linejoin="round" stroke-linecap="round"${extra||''}/>`);
+  }
+  function box(x0,x1,y0,y1,z0,z1,col,top,edge){
+    poly([[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]], shade(col,[1,0,0]));
+    poly([[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]], shade(col,[0,1,0]));
+    poly([[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]], top || shade(col,[0,0,1]));
+    if(edge!==false) pl3([[x0,y1,z1],[x1,y1,z1],[x1,y0,z1]], lighten(col,1.25,18), .7);
+  }
+  // sólido de revolución: prof = [[t, r], ...] a lo largo del eje
+  function lathe(axis, c1, c2, prof, col, N, cap){
+    N = N || 32; if(cap===undefined) cap = true;
+    const pt = (t,r,th) => { const a = r*Math.cos(th), b = r*Math.sin(th);
+      return axis==='z' ? [c1+a, c2+b, t] : axis==='x' ? [t, c1+a, c2+b] : [c1+a, t, c2+b]; };
+    const radial = th => { const a = Math.cos(th), b = Math.sin(th); return axis==='z' ? [a,b,0] : axis==='x' ? [0,a,b] : [a,0,b]; };
+    const ax = axis==='x' ? [1,0,0] : axis==='y' ? [0,1,0] : [0,0,1];
+    for(let s=0; s<prof.length-1; s++){
+      const [t0,r0] = prof[s], [t1,r1] = prof[s+1], dt = t1-t0, dr = r1-r0;
+      if(r0<1e-4 && r1<1e-4) continue;
+      for(let i=0;i<N;i++){
+        const th0 = 2*Math.PI*i/N, th1 = 2*Math.PI*(i+1)/N, rd = radial((th0+th1)/2);
+        const n = [0,1,2].map(k=>rd[k]*dt - ax[k]*dr);
+        if(!vis(n)) continue;
+        const c = shade(col, n);
+        poly([pt(t0,r0,th0), pt(t0,r0,th1), pt(t1,r1,th1), pt(t1,r1,th0)], c, c, .5);
+      }
+    }
+    if(cap){ const [t,r] = prof[prof.length-1];
+      if(r>1e-3 && vis(ax)){ const ring = []; for(let i=0;i<N;i++) ring.push(pt(t,r,2*Math.PI*i/N)); poly(ring, shade(col, ax)); } }
+  }
+  function ring(cx, cy, z, r, a0, a1, n){
+    n = n || 24; const res = [];
+    for(let i=0;i<=n;i++){ const a = a0+(a1-a0)*i/n; res.push([cx+r*Math.cos(a), cy+r*Math.sin(a), z]); }
+    return res;
+  }
+  function pipe(ps3, r, col, flow, flw){
+    const w = 2*r*S, p2 = ps3.map(p=>P(...p)), sp = pts(p2);
+    out.push(`<polyline points="${sp}" fill="none" stroke="#1b222c" stroke-width="${(w+1.6).toFixed(1)}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    out.push(`<polyline points="${sp}" fill="none" stroke="${shade(col,[.2,.5,.3],.5,.55)}" stroke-width="${w.toFixed(1)}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    out.push(`<polyline points="${sp}" fill="none" stroke="${lighten(col,1.18,26)}" stroke-width="${Math.max(.8,w*.3).toFixed(1)}" stroke-linejoin="round" stroke-linecap="round" transform="translate(0,${(-w*.22).toFixed(1)})" opacity=".75"/>`);
+    if(flow) out.push(`<polyline class="twd-fl" points="${sp}" fill="none" stroke="${flow}" stroke-width="${flw||1.6}" stroke-linejoin="round" stroke-linecap="round" opacity=".95"/>`);
+  }
+  function flange(p, r, axis){
+    const t = axis==='x' ? p[0] : axis==='y' ? p[1] : p[2];
+    const [a,b] = axis==='x' ? [p[1],p[2]] : axis==='y' ? [p[0],p[2]] : [p[0],p[1]];
+    lathe(axis, a, b, [[t-.04,r],[t+.04,r]], '#7d8794', 14);
+  }
+  function gateValve(p, axis, r){
+    r = r || .12; const [x,y,z] = p, pr = [[-.18,0],[-.18,r*1.5],[.18,r*1.5],[.18,0]];
+    if(axis==='x') lathe('x', y, z, pr.map(([t,q])=>[x+t,q]), '#5b6573', 14);
+    else if(axis==='y') lathe('y', x, z, pr.map(([t,q])=>[y+t,q]), '#5b6573', 14);
+    else lathe('z', x, y, pr.map(([t,q])=>[z+t,q]), '#5b6573', 14);
+    const top = z + r*1.5 + .35;
+    line3([x,y,z+r*1.4], [x,y,top], '#9aa4b1', 1.4);
+    out.push(`<polygon points="${pts(ring(x,y,top,.22,0,2*Math.PI,18).map(q=>P(...q)))}" fill="none" stroke="#c0392b" stroke-width="1.6"/>`);
+  }
+  function controlValve(p, axis, col){
+    const [x,y,z] = p, pr = [[-.2,0],[-.2,.2],[.2,.2],[.2,0]];
+    if(axis==='x') lathe('x', y, z, pr.map(([t,q])=>[x+t,q]), '#5b6573', 14);
+    else lathe('y', x, z, pr.map(([t,q])=>[y+t,q]), '#5b6573', 14);
+    line3([x-.06,y,z+.2], [x-.06,y,z+.6], '#8d97a4', 1.2); line3([x+.06,y,z+.2], [x+.06,y,z+.6], '#8d97a4', 1.2);
+    lathe('z', x, y, [[z+.6,0],[z+.6,.32],[z+.72,.34],[z+.82,.22],[z+.86,0]], col||'#E2B42A', 18, false);
+  }
+  function transmitter(p, col){
+    const [x,y,z] = p; box(x-.1,x+.1,y-.1,y+.1,z,z+.22,col||'#2f6db3');
+    const c = P(x+.1,y,z+.12); out.push(`<circle cx="${(c[0]+1.5).toFixed(1)}" cy="${(c[1]-.5).toFixed(1)}" r="1.8" fill="#d9e2ec"/>`);
+  }
+  const YEL = '#D9A81E';
+  function railingArc(cx, cy, z, r, a0, a1){
+    pl3(ring(cx,cy,z+1.07,r,a0,a1,16), YEL, 1.5); pl3(ring(cx,cy,z+.55,r,a0,a1,16), YEL, 1);
+    const n = Math.max(2, Math.floor(Math.abs(a1-a0)/(Math.PI/6)));
+    for(let i=0;i<=n;i++){ const a = a0+(a1-a0)*i/n, px = cx+r*Math.cos(a), py = cy+r*Math.sin(a); line3([px,py,z],[px,py,z+1.07],YEL,1.2); }
+  }
+  function platformArc(cx, cy, z, rin, rout, a0, a1){
+    poly(ring(cx,cy,z,rout,a0,a1,20).concat(ring(cx,cy,z,rin,a1,a0,20)), '#59616c', '#3a414b', .6);
+    for(let i=1;i<6;i++) pl3(ring(cx,cy,z,rin+(rout-rin)*i/6,a0,a1,20), '#6b737e', .5);
+    for(let i=0;i<20;i++){
+      const a = a0+(a1-a0)*i/20, b = a0+(a1-a0)*(i+1)/20, m = (a+b)/2, n = [Math.cos(m),Math.sin(m),0];
+      if(vis(n)) poly([[cx+rout*Math.cos(a),cy+rout*Math.sin(a),z-.12],[cx+rout*Math.cos(b),cy+rout*Math.sin(b),z-.12],[cx+rout*Math.cos(b),cy+rout*Math.sin(b),z],[cx+rout*Math.cos(a),cy+rout*Math.sin(a),z]], shade('#4b525c', n));
+    }
+  }
+  // tramos de arco de la mitad trasera (front=false) o delantera (front=true)
+  function splitArcs(a0, a1, front){
+    const res = []; const n = 48; let cur = null, start = a0, a = a0;
+    for(let i=0;i<=n;i++){ a = a0+(a1-a0)*i/n; const f = Math.cos(a)+Math.sin(a) > 0;
+      if(cur===null){ cur = f; start = a; } else if(f!==cur){ res.push([start,a,cur]); start = a; cur = f; } }
+    res.push([start,a1,cur]);
+    return res.filter(r=>r[2]===front).map(r=>[r[0],r[1]]);
+  }
+  // grupo seleccionable: registra su rectángulo en pantalla
+  const groups = {};
+  function grp(id, fn){
+    const prev = GB; GB = groups[id] || [1e9,1e9,-1e9,-1e9];
+    out.push(`<g class="twd-eq" data-tw-eq="${id}">`); fn(); out.push('</g>');
+    groups[id] = GB; GB = prev;
+  }
+
+  /* ---------- Área Depropanizador ---------- */
+  const FL_VAP='#7FD4FF', FL_C3='#3BE0A6', FL_HO='#FF8A3D', FL_FEED='#FFC857', FL_BOT='#E8A87C';
+  const INS='#b8c1cb', STEEL='#8f99a6', CONC='#9a9fa6';
+  const CX=7.0, CY=8.0, RC=.46, PLAT=[6.8,12.6,18.4,23.3];
+  const DEPRO_TAGS = {
+    venteo:      {at:[CX,CY,24.75],   off:[-215,-10]},
+    tope:        {at:[8.5,CY,20.0],   off:[60,-40], eq:'columna'},
+    fondo:       {at:[CX-RC,CY,4.6],  off:[-230,-30]},
+    reboiler:    {at:[3.8,12.0,1.9],  off:[-205,40]},
+    condensador: {at:[16.0,7.0,9.3],  off:[40,-70]},
+    acumulador:  {at:[15.2,12.5,2.7], off:[70,-30]},
+    reflujo:     {at:[10.2,14.6,2.7], off:[-200,60]},
+    bombas:      {at:[16.4,15.5,1.0], off:[40,52]},
+    producto:    {at:[22.6,10.0,2.7], off:[40,20]}
+  };
+  const TAG_W = 148, TAG_H = 54;
+
+  function depro(f){
+    out = []; BB = [1e9,1e9,-1e9,-1e9]; GB = null; for(const k in groups) delete groups[k];
+    const fl = (on, c) => on ? c : null;
+    // losa
+    box(-1.5,25.5,-1,19.5,-.3,0,'#3b4452','#343c49',false);
+    for(let xx=3; xx<25; xx+=4) line3([xx,-1,0],[xx,19.5,0],'#2b323d',.8);
+    for(let yy=3; yy<19; yy+=4) line3([-1.5,yy,0],[25.5,yy,0],'#2b323d',.8);
+    poly([[11.2,10.4,.001],[11.6,10.4,.001],[11.6,19.5,.001],[11.2,19.5,.001]], '#20262f');
+    line3([13.2,17.4,.002],[21,17.4,.002],'#a8831a',1.2,' stroke-dasharray="6 5"');
+    line3([13.2,18.4,.002],[21,18.4,.002],'#a8831a',1.2,' stroke-dasharray="6 5"');
+    // sombras
+    const shadow = ps => out.push(`<polygon points="${pts(ps.map(p=>P(...p)))}" fill="#05080d" opacity=".38"/>`);
+    const sh = (h,k) => [.5*h*k, -.89*h*k];
+    let [dx,dy] = sh(24,.4); shadow([[6.5,8.5,0],[7.5,7.5,0],[7.5+dx,7.5+dy,0],[6.5+dx,8.5+dy,0]]);
+    [dx,dy] = sh(8,.5); shadow([[12,9,0],[20,9,0],[20+dx,9+dy,0],[20+dx,5+dy,0],[12+dx,5+dy,0]]);
+    shadow([[13.9,12.95,0],[16.5,12.95,0],[17.3,11.6,0],[14.7,11.6,0]]);
+    shadow([[2.6,12.6,0],[6.2,12.6,0],[6.9,11.3,0],[3.3,11.3,0]]);
+    // rack de cañerías
+    const RX = [.5,6.5,12.5,18.5,24.5];
+    RX.forEach(x=>box(x-.15,x+.15,.85,1.15,0,8,'#5d6b80'));
+    RX.forEach(x=>{ box(x-.15,x+.15,1,3.6,5,5.25,'#55637a',null,false); box(x-.15,x+.15,1,3.6,7.55,7.8,'#55637a',null,false); });
+    box(.5,24.5,.88,1.12,7.8,8,'#55637a',null,false);
+    [[1.45,.16,'#7e8894',null],[1.95,.11,'#8a929c',null],[2.55,.24,INS,fl(f.feed,FL_FEED)],[3.15,.1,'#7e8894',null]]
+      .forEach(([y,r,c,flw])=>pipe([[-1.4,y,5.25+r],[25.4,y,5.25+r]], r, c, flw));
+    [[1.6,.2,'#7e8894',null],[2.4,.17,'#c8b89e',fl(f.ho,FL_HO)],[2.95,.17,'#c8b89e',fl(f.ho,FL_HO)]]
+      .forEach(([y,r,c,flw])=>pipe([[-1.4,y,7.8+r],[25.4,y,7.8+r]], r, c, flw));
+    RX.forEach(x=>box(x-.15,x+.15,3.45,3.75,0,8,'#64738a'));
+    // hot oil al reboiler (TV)
+    grp('reboiler', ()=>{
+      pipe([[2.2,2.4,7.97],[2.2,11.75,7.97],[2.2,11.75,1.25],[2.62,11.75,1.25]], .12, '#c8b89e', fl(f.ho,FL_HO));
+      controlValve([2.2,9,7.97], 'y');
+      pipe([[2.85,12.2,1.6],[2.85,12.2,2.7],[1.4,12.2,2.7],[1.4,2.95,2.7],[1.4,2.95,7.97]], .12, '#c8b89e', fl(f.ho,FL_HO));
+    });
+    // alimentación desde el rack
+    grp('alimentacion', ()=>{
+      pipe([[4.2,2.55,5.49],[4.2,8,5.49],[4.2,8,11],[6.55,8,11]], .13, INS, fl(f.feed,FL_FEED));
+      gateValve([4.2,8,7], 'z'); flange([5.9,8,11], .2, 'x');
+    });
+    // columna D81.0501 (36" × 70' S-S)
+    const platPart = (z, front, full) => {
+      const [a0,a1] = full ? [0,2*Math.PI] : [-.6,3.6];
+      splitArcs(a0,a1,front).forEach(([s,e])=>{ platformArc(CX,CY,z,RC+.05,RC+1.25,s,e); railingArc(CX,CY,z,RC+1.25,s,e); });
+    };
+    grp('columna', ()=>{
+      PLAT.forEach(z=>platPart(z,false,z===PLAT[3]));
+      lathe('z',CX,CY,[[0,.52],[2.4,.52]],'#6f7884',36,false);
+      poly([[CX+.37,CY+.37,.2],[CX+.37,CY+.37,1.3],[CX+.2,CY+.48,1.3],[CX+.2,CY+.48,.2]], '#1a1f27');
+      lathe('z',CX,CY,[[2.4,.5],[2.45,RC],[23.7,RC],[23.8,.44],[23.88,.37],[23.93,.25],[23.96,0]],'#c3cad3',40);
+      for(let k=1;k<19;k++){ const z = 2.45+k*1.2; if(PLAT.some(p=>Math.abs(z-p)<.3)) continue; pl3(ring(CX,CY,z,RC+.005,-Math.PI/4,3*Math.PI/4,20),'#9aa3ae',.7); }
+      lathe('x',CY,4,[[CX+.4,.26],[CX+.72,.26],[CX+.72,.33],[CX+.8,.33]],'#aab3be',20);
+      lathe('y',CX,15.3,[[CY+.4,.24],[CY+.7,.24],[CY+.7,.31],[CY+.78,.31]],'#aab3be',20);
+      PLAT.forEach(z=>platPart(z,true,z===PLAT[3]));
+      const LX = CX+RC+.32;
+      [CY-.2,CY+.2].forEach(yy=>line3([LX,yy,.3],[LX,yy,PLAT[3]+1],'#c9a227',1.3));
+      for(let z=.5; z<PLAT[3]; z+=.3) line3([LX,CY-.2,z],[LX,CY+.2,z],'#b8941f',.8);
+      for(let z=2.6; z<PLAT[3]+.6; z+=.9) pl3(ring(LX,CY,z,.38,-Math.PI/2,Math.PI/2,10),'#c9a227',.9);
+      [-1.2,-.5,.2,.9].forEach(a=>line3([LX+.38*Math.cos(a),CY+.38*Math.sin(a),2.6],[LX+.38*Math.cos(a),CY+.38*Math.sin(a),PLAT[3]+.9],'#b8941f',.6));
+      transmitter([CX+.2,CY+.55,23.45]); transmitter([CX-.3,CY+.62,3.4]);
+    });
+    grp('venteo', ()=>lathe('z',CX-.25,CY+.25,[[23.7,.08],[24.25,.08],[24.25,.14],[24.6,.12],[24.75,0]],'#c0392b',16));
+    // vapor de tope → AE-0501
+    grp('condensador', ()=>{
+      pipe([[CX,CY,23.96],[CX,CY,24.7],[8.5,CY,24.7],[8.5,CY,8.45],[8.5,7,8.45],[12,7,8.45]], .2, INS, fl(f.vap,FL_VAP), 2);
+      flange([8.5,8,12], .27, 'z'); flange([8.5,8,18], .27, 'z');
+    });
+    // reboiler D21.0501 (kettle)
+    grp('reboiler', ()=>{
+      pipe([[5,12,1.85],[5,12,3.45],[5,CY,3.45],[CX-RC,CY,3.45]], .16, INS, fl(f.ho&&f.run,FL_VAP), 1.6);
+      box(3.6,4,11.4,12.6,0,.75,CONC); box(5.3,5.7,11.4,12.6,0,.75,CONC);
+      lathe('x',12,1.25,[[2.6,0],[2.6,.36],[3.05,.36],[3.05,.44],[3.12,.44],[3.12,.36],[3.3,.4],[3.45,.62],[5.95,.62],[6.07,.56],[6.15,.42],[6.2,0]],'#b9c1ca',36);
+      pipe([[CX,CY+RC,2.9],[CX,10.4,2.9],[4.3,10.4,2.9],[4.3,12,2.9],[4.3,12,1.85]], .12, INS, fl(f.run,FL_BOT), 1.3);
+    });
+    // fondos → Debutanizador (LV)
+    grp('fondo', ()=>{
+      pipe([[CX+RC,CY,2],[10.6,CY,2],[10.6,3.15,2],[10.6,3.15,5.35]], .12, INS, fl(f.bot,FL_BOT));
+      controlValve([9.3,CY,2], 'x');
+    });
+    // aeroenfriador AE-0501
+    grp('condensador', ()=>{
+      const AX0=12, AX1=20, AY0=5, AY1=9;
+      const LEGS = [[12.25,5.25],[16,5.25],[19.75,5.25],[12.25,8.75],[16,8.75],[19.75,8.75]];
+      LEGS.slice(0,3).forEach(([x,y])=>box(x-.14,x+.14,y-.14,y+.14,0,7,STEEL));
+      [[LEGS[3],LEGS[4]],[LEGS[4],LEGS[5]]].forEach(([a,b])=>{ line3([a[0],a[1],.6],[b[0],b[1],6.4],'#6f7a87',1.1); line3([a[0],a[1],6.4],[b[0],b[1],.6],'#6f7a87',1.1); });
+      line3([19.75,5.25,.6],[19.75,8.75,6.4],'#6f7a87',1.1); line3([19.75,5.25,6.4],[19.75,8.75,.6],'#6f7a87',1.1);
+      LEGS.slice(3).forEach(([x,y])=>box(x-.14,x+.14,y-.14,y+.14,0,7,STEEL));
+      box(AX0+.45,AX1-.45,AY0,AY1,7,7.8,'#7f8b99');
+      for(let k=1;k<9;k++) line3([AX0+.45,AY1,7+k*.09],[AX1-.45,AY1,7+k*.09],'#6b7684',.5);
+      box(AX0,AX0+.45,AY0,AY1,6.9,7.95,'#56616f'); box(AX1-.45,AX1,AY0,AY1,6.9,7.95,'#56616f');
+      for(let i=0;i<6;i++) for(let j=0;j<3;j++){ const c = P(AX1, AY0+.5+i*.6, 7.1+j*.3); out.push(`<circle cx="${c[0].toFixed(1)}" cy="${c[1].toFixed(1)}" r="1.3" fill="#8e99a7"/>`); }
+      box(AX0+.1,AX1-.1,AY0+.1,AY1-.1,7.95,8.55,'#8f99a6');
+      box(AX0,AX1,AY1,AY1+.8,6.92,7,'#59616c','#5f6772');
+      for(let k=0;k<9;k++) line3([AX0+k,AY1+.8,7],[AX0+k,AY1+.8,8.07],YEL,1.2);
+      pl3([[AX0,AY1+.8,8.07],[AX1,AY1+.8,8.07],[AX1,AY1,8.07]],YEL,1.5);
+      pl3([[AX0,AY1+.8,7.55],[AX1,AY1+.8,7.55]],YEL,1);
+      const LX2 = AX1+.3;
+      [AY1+.2,AY1+.6].forEach(yy=>line3([LX2,yy,0],[LX2,yy,8],'#c9a227',1.2));
+      for(let z=.3; z<7; z+=.3) line3([LX2,AY1+.2,z],[LX2,AY1+.6,z],'#b8941f',.7);
+      // ventiladores M1..M4 (giran solo si están en marcha)
+      const FANS = [[14,6],[18,6],[14,8],[18,8]], a = C30*S, b = .5*S;
+      FANS.forEach(([fx,fy],i)=>{
+        lathe('z',fx,fy,[[8.55,.93],[9.15,.93]],'#4a5462',32,false);
+        out.push(`<polygon points="${pts(ring(fx,fy,9.15,.93,0,2*Math.PI,32).map(q=>P(...q)))}" fill="#10151c" stroke="${f.fans[i]?'#7d8896':'#4a5462'}" stroke-width="1.2"/>`);
+        const [e,g] = P(fx,fy,8.95);
+        out.push(`<g transform="matrix(${a.toFixed(3)},${b.toFixed(3)},${(-a).toFixed(3)},${b.toFixed(3)},${e.toFixed(1)},${g.toFixed(1)})"><g class="${f.fans[i]?'twd-spin':''}">`);
+        for(let k=0;k<4;k++) out.push(`<path d="M0.08,-0.05 L0.86,-0.13 L0.86,0.11 L0.08,0.05 Z" fill="${f.fans[i]?'#9aa6b5':'#5d6774'}" transform="rotate(${k*90})"/>`);
+        out.push('<circle r="0.13" fill="#3a4350"/></g></g>');
+      });
+      pipe([[19.75,8.5,6.9],[19.75,8.5,3.3],[19.75,12.5,3.3],[16,12.5,3.3],[16,12.5,2.66]], .14, '#7e8894', fl(f.vap,FL_C3));
+    });
+    // acumulador D82.0501 (36" × 8' S-S)
+    grp('acumulador', ()=>{
+      box(14.35,14.75,12.1,12.9,0,1.85,CONC); box(15.65,16.05,12.1,12.9,0,1.85,CONC);
+      lathe('x',12.5,2.2,[[13.9,0],[13.92,.22],[13.97,.36],[14.05,.44],[14.15,.46],[16.25,.46],[16.33,.44],[16.41,.36],[16.46,.22],[16.48,0]],'#c3cad3',36);
+      pipe([[15.2,12.95,1.95],[15.2,13.2,1.95],[15.2,13.2,2.5],[15.2,12.95,2.5]], .04, '#8a929c');
+      transmitter([15.2,13.32,2.1]);
+      lathe('z',15.5,12.5,[[2.66,.08],[3,.08],[3,.13],[3.25,.11],[3.4,0]],'#c0392b',16);
+    });
+    // bombas P-0501 A/B
+    grp('bombas', ()=>{
+      pipe([[14.6,12.5,1.74],[14.6,12.5,.62],[14.6,16.4,.62],[18.3,16.4,.62]], .1, '#7e8894', fl(f.pA||f.pB,FL_C3));
+      const pump = (x0, y0, on) => {
+        box(x0-.2,x0+1.95,y0-.38,y0+.38,0,.22,'#3d434b');
+        pipe([[x0-.1,y0+.9,.62],[x0-.1,y0,.62],[x0,y0,.62]], .09, '#7e8894', fl(on,FL_C3));
+        lathe('x',y0,.62,[[x0,0],[x0,.2],[x0+.05,.3],[x0+.42,.3],[x0+.46,.18],[x0+.7,.12],[x0+.7,0]],'#4f5a68',24);
+        box(x0+.7,x0+.95,y0-.14,y0+.14,.42,.8,'#E2B42A');
+        lathe('x',y0,.62,[[x0+.95,0],[x0+.95,.31],[x0+1.72,.31],[x0+1.8,.22],[x0+1.8,0]], on?'#3f6f8f':'#46535f',28);
+        for(let k=1;k<8;k++) pl3(ring(x0+.95+k*.1,y0,.62,.315,0,0,1),'#2f5670',.5);
+        box(x0+1.2,x0+1.45,y0-.14,y0+.14,.92,1.08, on?'#355f7a':'#3d4853');
+        const led = P(x0+1.45,y0,1.0); out.push(`<circle cx="${led[0].toFixed(1)}" cy="${(led[1]-1).toFixed(1)}" r="2.2" fill="${on?'#3BE0A6':'#5a6573'}"/>`);
+        pipe([[x0+.23,y0,.92],[x0+.23,y0,1.82],[x0+.23,14.6,1.82]], .09, '#7e8894', fl(on,FL_C3));
+        gateValve([x0+.23,y0,1.35],'z',.09);
+      };
+      pump(15.3,15.5,f.pA); pump(18.3,15.5,f.pB);
+    });
+    // reflujo a la columna (FIC) y envío de propano (LV)
+    grp('reflujo', ()=>{
+      pipe([[18.53,14.6,1.82],[CX,14.6,1.82],[CX,9.3,1.82],[CX,9.3,22.8],[CX,CY+RC,22.8]], .11, '#7e8894', fl(f.rfx,FL_C3));
+      controlValve([10.2,14.6,1.82],'x');
+    });
+    grp('producto', ()=>{
+      pipe([[18.53,14.6,1.82],[22.6,14.6,1.82],[22.6,3.15,1.82],[22.6,3.15,5.35]], .1, '#7e8894', fl(f.prod,FL_C3));
+      controlValve([22.6,10,1.82],'y');
+    });
+    // lugar de cada etiqueta (fijo) y límites del dibujo
+    const tags = {};
+    for(const k in DEPRO_TAGS){
+      const T = DEPRO_TAGS[k], [ax,ay] = P(...T.at), [ox,oy] = T.off;
+      const tx = ax+ox, ty = ay+oy, left = ox>=0 ? tx : tx-TAG_W;
+      tags[k] = {ax, ay, ox, ty, left, eq:T.eq||k};
+      BB[0] = Math.min(BB[0], left); BB[2] = Math.max(BB[2], left+TAG_W); BB[1] = Math.min(BB[1], ty-TAG_H/2); BB[3] = Math.max(BB[3], ty+TAG_H/2);
+    }
+    const pad = 16;
+    return { body: out.join(''), vb: [BB[0]-pad, BB[1]-pad, BB[2]-BB[0]+2*pad, BB[3]-BB[1]+2*pad].map(v=>Math.round(v)),
+             tags, groups: JSON.parse(JSON.stringify(groups)) };
+  }
+
+  // etiqueta de instrumento unida a su equipo
+  function tag(t, name, val, unit, col, sub, alarm){
+    const {ax, ay, ox, ty, left, eq} = t, ex = ox>=0 ? left : left+TAG_W, e = s => String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    return `<g class="twd-tag" data-tw-eq="${eq}">`+
+      `<polyline points="${ax.toFixed(1)},${ay.toFixed(1)} ${(ax+ox*.55).toFixed(1)},${ty.toFixed(1)} ${ex.toFixed(1)},${ty.toFixed(1)}" fill="none" stroke="${col}" stroke-width="1" opacity=".8"/>`+
+      `<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="3.2" fill="${col}" stroke="#0B1220" stroke-width="1.5"/>`+
+      `<rect x="${left.toFixed(1)}" y="${(ty-TAG_H/2).toFixed(1)}" width="${TAG_W}" height="${TAG_H}" rx="6" fill="${alarm?'#241c0e':'#0c1420'}" fill-opacity=".94" stroke="${alarm?col:'#2a3b54'}"/>`+
+      `<circle cx="${(left+12).toFixed(1)}" cy="${(ty-TAG_H/2+13).toFixed(1)}" r="3.5" fill="${col}"/>`+
+      `<text x="${(left+21).toFixed(1)}" y="${(ty-TAG_H/2+16.5).toFixed(1)}" font-family="Inter,sans-serif" font-size="9.5" font-weight="600" letter-spacing=".06em" fill="#8fa3bf">${e(name)}</text>`+
+      `<text x="${(left+10).toFixed(1)}" y="${(ty+7).toFixed(1)}" font-family="JetBrains Mono,monospace" font-size="${String(val).length<8?16:13}" font-weight="700" fill="#F2F6FB">${e(val)}<tspan font-size="10" font-weight="400" fill="#8fa3bf"> ${e(unit)}</tspan></text>`+
+      `<text x="${(left+10).toFixed(1)}" y="${(ty+20).toFixed(1)}" font-family="Inter,sans-serif" font-size="9.5" fill="${alarm?col:'#7d8fa8'}">${e(sub)}</text></g>`;
+  }
+  // esquineros de selección alrededor de un rectángulo en pantalla
+  function corners(b){
+    if(!b || b[0]>b[2]) return '';
+    const m = 8, [x0,y0,x1,y1] = [b[0]-m,b[1]-m,b[2]+m,b[3]+m], k = 14;
+    return [[x0,y0,1,1],[x1,y0,-1,1],[x0,y1,1,-1],[x1,y1,-1,-1]].map(([x,y,sx,sy])=>
+      `<polyline points="${x.toFixed(1)},${(y+sy*k).toFixed(1)} ${x.toFixed(1)},${y.toFixed(1)} ${(x+sx*k).toFixed(1)},${y.toFixed(1)}" fill="none" stroke="#7FD4FF" stroke-width="2"/>`).join('');
+  }
+  return { depro, tag, corners };
+})();
+</script>
+<script>
+/* =========================================================================
    GEMELO 3D (vista isométrica) — Dirección A
    Cada pantalla sigue la captura real del DCS (mismos equipos, conexiones y
    controladores), dibujada en 3D. Usa el mismo `state` del simulador.
@@ -8894,7 +9236,7 @@ setInterval(tickChrom, 1500);
       <div class="tw-main">
         <section class="tw-scene" aria-label="Vista isométrica">
           <div class="tw-head">
-            <h2 id="tw-title"></h2><span class="tw-sub" id="tw-subtitle"></span>
+            <h2 id="tw-title"></h2><span class="tw-sub" id="tw-subtitle"></span><span id="tw-vista"></span>
             <span class="tw-hint">Tocá un equipo para ver su detalle y operarlo</span>
           </div>
           <div id="tw-svg"></div>
@@ -8920,7 +9262,59 @@ setInterval(tickChrom, 1500);
     }
     const C = colOf();
     $('tw-title').textContent = C.title; $('tw-subtitle').textContent = C.sub;
+    const vt = $('tw-vista');
+    if(vt){ const h = DET_AREAS[twin.area] ? `<span class="tw-vista" role="group" aria-label="Tipo de vista"><button type="button" data-tw-vista="det" class="${twin.vista==='det'?'on':''}" aria-pressed="${twin.vista==='det'}">Vista detallada</button><button type="button" data-tw-vista="clasica" class="${twin.vista!=='det'?'on':''}" aria-pressed="${twin.vista!=='det'}">Vista clásica</button></span>` : '';
+      if(vt.dataset.h !== h){ vt.innerHTML = h; vt.dataset.h = h; } }
+    if(DET_AREAS[twin.area] && twin.vista==='det' && window.KTIIso){ renderDet(box, C); return; }
+    delete box.dataset.det;
     box.innerHTML = C.kind==='col' ? sceneCol(C) : C.kind==='deet' ? sceneDeet() : C.kind==='refdeet' ? sceneRefDeet() : C.kind==='storage' ? sceneStorage() : C.kind==='hx' ? sceneHx() : C.kind==='exp' ? sceneExp() : C.kind==='rc' ? sceneRc() : C.kind==='recont' ? sceneRecont() : C.kind==='sep' ? sceneSep() : C.kind==='comp' ? sceneComp() : C.kind==='gas1' ? sceneGas1() : C.kind==='plant' ? scenePlant() : C.kind==='filt' ? sceneFilt() : C.kind==='tow' ? sceneTow() : C.kind==='regen' ? sceneRegen() : C.kind==='ha' ? sceneHa() : C.kind==='hb' ? sceneHb() : C.kind==='ho' ? sceneHo() : sceneFuel();
+  }
+
+  /* ===================== VISTA DETALLADA (motor KTIIso) ===================== */
+  // Áreas que ya tienen vista detallada. La elección se recuerda en este equipo.
+  const DET_AREAS = { depropanizador:true };
+  twin.vista = (()=>{ try{ return localStorage.getItem('kti-twin-vista') || 'det'; }catch(e){ return 'det'; } })();
+  function renderDet(box, C){
+    const r = run(), reb = state.reboilers[C.reb], ae = state.aeros[C.aero];
+    const pA = !!state.pumps[C.pumps[0][0]].on, pB = !!state.pumps[C.pumps[1][0]].on;
+    const reflux = V(C.refluxKey), prod = V(C.prodKey), bot = V(C.botFlowKey);
+    // qué está en marcha y qué líneas tienen flujo: define la geometría (se rearma solo si cambia)
+    const f = { run:r, feed:r, vap:r, ho:(reb.op||0)>2 && V('hotOilTemp')>150, bot:bot>0.3, rfx:reflux>1, prod:prod>0.3, pA, pB, fans:ae.fans.map(Boolean) };
+    const sig = JSON.stringify(f);
+    if(!twin.det || twin.det.sig !== sig) twin.det = { sig, geo: KTIIso.depro(f) };
+    const geo = twin.det.geo;
+    if(box.dataset.det !== sig || !$('twd-tags')){
+      box.innerHTML = `<svg viewBox="${geo.vb.join(' ')}" class="tw-svgel" role="img" aria-label="${C.title}: vista isométrica detallada">${geo.body}<g id="twd-sel"></g><g id="twd-tags"></g></svg>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:#8fa3bf;margin:6px 0 4px">${[['#FFC857','alimentación'],['#7FD4FF','vapor de tope'],['#3BE0A6','propano / reflujo'],['#FF8A3D','hot oil'],['#E8A87C','fondos a '+C.botLabel]].map(([c,t])=>`<span style="display:flex;align-items:center;gap:6px"><span style="width:16px;height:3px;background:${c}"></span>${t}</span>`).join('')}<span style="margin-left:auto">La línea animada indica que hay flujo</span></div>`;
+      box.dataset.det = sig;
+    }
+    // valores en vivo
+    const OK = '#3BE0A6', N = 'N';
+    const z = (k, v) => { const c = zc(k, v, N); return c===N ? OK : c; };
+    const al = c => c!==OK && c!=='#8A9BB3';
+    const pT = V(C.psigKey), tTop = V(C.topKey), lvlCol = V(C.colKey), lvlAcc = V(C.accKey);
+    const ficSP = C.ficNom * (100-state.refluxSplit[C.split])/52;
+    const vs = state.vessels[C.colVessel] || {sp:50}, va = state.vessels[C.accKey] || {};
+    const man = (reb.mode||'AUTO')==='MAN', nFans = ae.fans.filter(Boolean).length;
+    const T = geo.tags, tg = KTIIso.tag, out = [];
+    const cP = z(C.psigKey, pT);
+    out.push(tg(T.venteo, 'PIC VENTEO · SP '+f0(C.ventSP), f1(pT), 'psig', cP, (pT>C.ventSP && r ? 'venteo abriendo' : 'venteo cerrado') + (al(cP)?' · fuera de rango':''), al(cP)));
+    const cT = z(C.topKey, tTop);
+    out.push(tg(T.tope, 'TOPE '+C.colTag, f1(tTop), '°F', cT, 'PIC columna SP '+f2(C.colSP), al(cT)));
+    const cL = z(C.colKey, lvlCol);
+    out.push(tg(T.fondo, 'LIC COLUMNA · FONDO', f1(lvlCol), '%', cL, 'SP '+f1(vs.sp)+' · AUTO', al(cL)));
+    const cR = z(C.botKey, reb.pv);
+    out.push(tg(T.reboiler, C.ticTag+' · REBOILER', f1(reb.pv), '°F', cR, man ? 'MAN · OP '+f0(reb.op||0)+' %' : 'SP '+f0(reb.sp)+' · AUTO · OP '+f0(reb.op||0)+' %', al(cR)));
+    const cA = r && nFans===0 ? '#FFCC66' : OK;
+    out.push(tg(T.condensador, C.aeroTag+' · SALIDA', f1(ae.pv), '°F', cA, nFans+'/4 vent. · '+ae.mode, al(cA)));
+    const cAc = z(C.accKey, lvlAcc);
+    out.push(tg(T.acumulador, 'LIC '+C.accTag, f1(lvlAcc), '%', cAc, lvlAcc>95 ? 'lleno · no es paro' : 'SP '+f1(va.sp==null?50:va.sp), al(cAc)));
+    out.push(tg(T.reflujo, C.ficTag+' · REFLUJO', f2(reflux), 'GPM', OK, 'SP '+f2(ficSP)+' · CAS', false));
+    out.push(tg(T.bombas, C.pumpTag, pA&&pB ? 'A y B' : pA ? 'A EN MARCHA' : pB ? 'B EN MARCHA' : 'PARADAS', '', (pA||pB) ? OK : '#8A9BB3',
+      pA&&pB ? 'las dos en marcha' : pA ? 'B en reserva' : pB ? 'A en reserva' : 'sin bombeo', false));
+    out.push(tg(T.producto, 'ENVÍO '+C.prodLabel.replace('A ','').toUpperCase(), f2(prod), 'GPM', prod>0.3 ? OK : '#8A9BB3', state.refluxSplit[C.split]+' % a producto', false));
+    $('twd-tags').innerHTML = out.join('');
+    $('twd-sel').innerHTML = KTIIso.corners(geo.groups[twin.sel]);
   }
 
   /* ===================== PANEL LATERAL ===================== */
@@ -9250,6 +9644,8 @@ setInterval(tickChrom, 1500);
     if(z){ twin.zone = z.dataset.twZone; const first = AREAS.find(a=>a.sec===twin.zone && READY[a.id]) || AREAS.find(a=>a.sec===twin.zone); if(first){ twin.area = first.id; twin.sel = defSel(); } renderShell(); return; }
     const ar = e.target.closest('[data-tw-area]');
     if(ar){ twin.area = ar.dataset.twArea; twin.sel = defSel(); renderAreas(); renderScene(); renderSide(); return; }
+    const vi = e.target.closest('[data-tw-vista]');
+    if(vi){ twin.vista = vi.dataset.twVista; try{ localStorage.setItem('kti-twin-vista', twin.vista); }catch(_){} renderScene(); return; }
     const cl = e.target.closest('[data-tw-classic]');
     if(cl){ jumpToArea(cl.dataset.twClassic); return; }
     const b = e.target.closest('[data-tw-act]');

@@ -1,5 +1,5 @@
 // Prueba rápida: planta en régimen, recorre las 20 pantallas del gemelo y reporta errores JS.
-// Uso: python3 -m http.server 8766  (en otra terminal)  →  node tests/smoke.js
+// Uso: python3 -m http.server 8766  (en otra terminal)  →  node smoke.js
 const { chromium } = require('playwright');
 (async () => {
   const url = process.env.SIM_URL || 'http://localhost:8766/index.html';
@@ -14,6 +14,13 @@ const { chromium } = require('playwright');
     for (const e of eqs) { await p.locator(`.tw-li[data-tw-eq="${e}"]`).dispatchEvent('pointerdown'); await p.waitForTimeout(40); }
   }
   console.log(`Pantallas recorridas: ${areas.length}`);
+  // Vista detallada del Depropanizador: dibuja la escena, las 9 etiquetas en vivo y el selector de vista
+  await p.evaluate(() => { localStorage.setItem('kti-twin-vista', 'det'); window.twinGoto('depropanizador'); }); await p.waitForTimeout(1200);
+  const det = await p.evaluate(() => ({ tags: document.querySelectorAll('.twd-tag').length, sel: !!document.querySelector('[data-tw-vista="clasica"]') }));
+  if (det.tags !== 9 || !det.sel) errs.push('Vista detallada del Depropanizador incompleta: ' + JSON.stringify(det));
+  await p.click('[data-tw-vista="clasica"]'); await p.waitForTimeout(300);
+  if (await p.$('.twd-tag')) errs.push('El selector "Vista clásica" no vuelve a la vista clásica');
+  await p.click('[data-tw-vista="det"]'); await p.waitForTimeout(300);
   const v = await p.evaluate(() => { const l = state.lastV; return { recontactor: l.psigRecontactor, turboRpm: l.expRpm, hotOil: state.vals.hotOilTemp }; });
   console.log('Valores en régimen:', JSON.stringify(v));
   await b.close();
