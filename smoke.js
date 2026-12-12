@@ -21,6 +21,13 @@ const { chromium } = require('playwright');
   await p.click('[data-tw-vista="clasica"]'); await p.waitForTimeout(300);
   if (await p.$('.twd-tag')) errs.push('El selector "Vista clásica" no vuelve a la vista clásica');
   await p.click('[data-tw-vista="det"]'); await p.waitForTimeout(300);
+  // Vista detallada en las 20 pantallas: cada una dibuja escena y al menos 2 etiquetas en vivo
+  for (const a of areas) {
+    await p.evaluate(x => window.twinGoto(x), a); await p.waitForTimeout(1100);
+    const n = await p.evaluate(() => ({ tags: document.querySelectorAll('.twd-tag').length, eqs: document.querySelectorAll('.tw-svgel [data-tw-eq]').length }));
+    if (n.tags < 2 || n.eqs < 2) errs.push(`Vista detallada incompleta en ${a}: ${JSON.stringify(n)}`);
+  }
+  console.log('Vista detallada OK en las 20 pantallas');
   const v = await p.evaluate(() => { const l = state.lastV; return { recontactor: l.psigRecontactor, turboRpm: l.expRpm, hotOil: state.vals.hotOilTemp }; });
   console.log('Valores en régimen:', JSON.stringify(v));
   await b.close();
