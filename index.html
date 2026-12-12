@@ -2935,6 +2935,7 @@ function triggerPlantESD(cause){
 
   state.hornoA = false;
   state.hornoB = false;
+  state.boosterRecycleSP = 100;   // FIC0301 es NO: abre con la ESD (igual que el botón ESD del panel)
 
   const esdBtn = document.getElementById('btn-esd-general');
   if(esdBtn) esdBtn.classList.add('esd-active');

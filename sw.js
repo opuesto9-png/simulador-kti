@@ -1,4 +1,4 @@
-// Simulador KTI - service worker. Subí VERSION en cada actualización.
+// Simulador KTI - service worker. VERSION la reemplaza sola el workflow al publicar (.github/workflows/publicar.yml).
 const VERSION = 'kti-sim-v28';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest',

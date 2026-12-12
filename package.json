@@ -1,0 +1,11 @@
+{
+  "name": "simulador-kti",
+  "private": true,
+  "scripts": {
+    "serve": "python -m http.server 8766",
+    "test": "node tests/regresion.js && node tests/smoke.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.48.0"
+  }
+}
